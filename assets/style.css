@@ -107,6 +107,23 @@ body{
 
 .hero-caption span{ font-family: var(--mono); color: var(--text); }
 
+.hero-cta{
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 1.6rem;
+  padding: 0 1.2rem;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--display);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background .2s, border-color .2s;
+}
+.hero-cta:hover{ background: rgba(255,199,54,0.22); border-color: var(--accent); }
+
 /* ---------- Map ---------- */
 #map-section{ position: relative; }
 
