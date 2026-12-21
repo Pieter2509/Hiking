@@ -97,6 +97,7 @@ details p{font-size:14px;color:var(--text-soft)}
 .note{font-size:13px;color:var(--text-faint);margin-top:18px}
 .leaflet-container{font-family:var(--body)}
 .leaflet-control-layers{background:#131619!important;color:var(--text)!important;border:1px solid var(--border-strong)!important}
+.tiles-dark{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.85) saturate(.6)}
 .route-glow{filter:drop-shadow(0 0 2px rgba(255,199,54,.9)) drop-shadow(0 0 6px rgba(255,199,54,.45))}
 .kmm{background:#0B0D0F;color:#FFC736;font:500 10px var(--mono);border:1.5px solid #FFC736;border-radius:99px;width:22px;height:22px;display:grid;place-items:center}
 </style>
@@ -148,7 +149,7 @@ details p{font-size:14px;color:var(--text-soft)}
 </ol>
 <p>Het bestand is al teruggebracht tot maximaal 500 punten, zodat ook oudere Polar-horloges hem aankunnen.</p>
 </details>
-<p class="note">Kaart: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bijdragers, © CARTO · routering BRouter en FOSSGIS · zoeken Nominatim.</p>
+<p class="note">Kaart: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bijdragers, OpenTopoMap · routering BRouter en FOSSGIS · zoeken Nominatim.</p>
 </aside>
 </div>
 
@@ -166,11 +167,25 @@ let start=store.get('start',null), routes=[], cur=-1, busy=false, fellBack=false
 
 /* ---- map: same dark look as the Wandelkaart, with a detailed paths layer to switch to ---- */
 const map=L.map('map').setView([52.15,5.4],7);
-const dark=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,attribution:'© OpenStreetMap © CARTO'});
-const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'});
-(store.get('layer','dark')==='osm'?osm:dark).addTo(map);
-L.control.layers({'Donker':dark,'Paden (gedetailleerd)':osm},null,{position:'topright'}).addTo(map);
-map.on('baselayerchange',e=>store.set('layer',e.layer===osm?'osm':'dark'));
+const OSM_URL='https://tile.openstreetmap.org/{z}/{x}/{y}.png', OSM_ATTR='© OpenStreetMap-bijdragers';
+const bases={
+  dark:L.tileLayer(OSM_URL,{maxZoom:19,attribution:OSM_ATTR,className:'tiles-dark'}),
+  topo:L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,attribution:OSM_ATTR+', SRTM | © OpenTopoMap (CC-BY-SA)'}),
+  osm:L.tileLayer(OSM_URL,{maxZoom:19,attribution:OSM_ATTR})
+};
+const names={dark:'Donker',topo:'Wandelkaart (hoogtelijnen)',osm:'Standaard'};
+let baseKey=store.get('layer','dark'); if(!bases[baseKey])baseKey='dark';
+bases[baseKey].addTo(map);
+L.control.layers(Object.fromEntries(Object.entries(bases).map(([k,l])=>[names[k],l])),null,{position:'topright'}).addTo(map);
+map.on('baselayerchange',e=>{baseKey=Object.keys(bases).find(k=>bases[k]===e.layer);store.set('layer',baseKey)});
+/* if OpenStreetMap tiles are refused (e.g. page opened as a local file), fall back to OpenTopoMap */
+let tileOk=0,tileErr=0;
+for(const k of ['dark','osm']){
+  bases[k].on('tileload',()=>tileOk++);
+  bases[k].on('tileerror',()=>{
+    if(++tileErr>=4&&!tileOk&&baseKey===k){map.removeLayer(bases[k]);bases.topo.addTo(map);baseKey='topo';}
+  });
+}
 const layer=L.layerGroup().addTo(map);
 let startMk=null;
 
