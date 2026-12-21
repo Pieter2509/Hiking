@@ -274,7 +274,7 @@ async function routeNature(pts){
     const txt=await r.text();
     if(!r.ok)throw new Error(txt.slice(0,120)||'HTTP '+r.status);
     const f=JSON.parse(txt).features[0], p=f.properties||{};
-    return {km:(+p['track-length'])/1000,up:+p['filtered ascend']||0,line:f.geometry.coordinates.map(c=>[c[1],c[0]]),via:pts.slice(1,-1),nature:true};
+    return {km:(+p['track-length'])/1000,up:+p['filtered ascend']||0,line:f.geometry.coordinates.map(c=>c.length>2?[c[1],c[0],c[2]]:[c[1],c[0]]),nature:true};
   }finally{clearTimeout(t)}
 }
 async function routeOsrm(pts){
@@ -282,14 +282,72 @@ async function routeOsrm(pts){
   const j=await getJSON(url,25000);
   if(j.code!=='Ok'||!j.routes||!j.routes.length)throw new Error(j.message||'geen route gevonden');
   const r=j.routes[0];
-  return {km:r.distance/1000,line:r.geometry.coordinates.map(c=>[c[1],c[0]]),via:j.waypoints.slice(1,-1).map(w=>[w.location[1],w.location[0]])};
+  return {km:r.distance/1000,line:r.geometry.coordinates.map(c=>[c[1],c[0]])};
 }
 async function routeVia(pts){
   if($('nature').checked){
-    try{return await routeNature(pts)}
+    try{return finish(await routeNature(pts))}
     catch(e){console.warn('BRouter faalde, terugval op standaardroute',e);fellBack=true}
   }
-  return routeOsrm(pts);
+  return finish(await routeOsrm(pts));
+}
+
+/* ---- make it a real loop ---- */
+// Remove out-and-back spurs: where the route walks to a waypoint along a path and
+// comes straight back the same way, the same points appear in reverse order.
+// The stem from a start in a dead-end street stays (that one is unavoidable).
+const near=(a,b)=>Math.abs(a[0]-b[0])<3e-5&&Math.abs(a[1]-b[1])<4.5e-5; // ~3 m
+function trimSpurs(line){
+  const st=[];
+  for(const p of line){
+    if(st.length&&near(p,st[st.length-1]))continue;
+    if(st.length>=2&&near(p,st[st.length-2])){st.pop();continue}
+    st.push(p);
+  }
+  return st;
+}
+function lineKm(line){let d=0;for(let i=1;i<line.length;i++)d+=hav(line[i-1],line[i]);return d}
+function ascent(line){
+  if(!line.length||line[0].length<3)return null;
+  let up=0,ref=line[0][2];
+  for(const p of line){const e=p[2];if(e-ref>3){up+=e-ref;ref=e}else if(ref-e>3)ref=e}
+  return up;
+}
+// Share of the distance that runs alongside another part of the route (walked twice).
+function overlap(line){
+  const lat0=rad(line[0][0]), cy=0.00018, cx=0.00018/Math.cos(lat0); // ~20 m cells
+  const segs=[], grid=new Map(); let along=0, total=0;
+  for(let i=1;i<line.length;i++){
+    const len=hav(line[i-1],line[i]), m=[(line[i-1][0]+line[i][0])/2,(line[i-1][1]+line[i][1])/2];
+    const gx=Math.floor(m[1]/cx), gy=Math.floor(m[0]/cy);
+    segs.push({m,len,at:along+len/2,gx,gy});along+=len;total+=len;
+    const k=gx+':'+gy;(grid.get(k)||grid.set(k,[]).get(k)).push(segs.length-1);
+  }
+  let shared=0;
+  for(const s of segs){
+    let hit=false;
+    for(let dx=-1;dx<=1&&!hit;dx++)for(let dy=-1;dy<=1&&!hit;dy++){
+      for(const j of grid.get((s.gx+dx)+':'+(s.gy+dy))||[]){
+        const o=segs[j];
+        if(Math.abs(o.at-s.at)>0.15&&hav(o.m,s.m)<0.015){hit=true;break}
+      }
+    }
+    if(hit)shared+=s.len;
+  }
+  return total?shared/total:0;
+}
+function finish(res){
+  res.line=trimSpurs(res.line);
+  res.km=lineKm(res.line);
+  const up=ascent(res.line); if(up!=null)res.up=up;
+  res.overlap=overlap(res.line);
+  return res;
+}
+// A handful of points along the trimmed loop, so Google Maps follows the same rondje.
+function viaPoints(line,n=6){
+  const out=[],step=lineKm(line)/(n+1);let d=0,next=step;
+  for(let i=1;i<line.length&&out.length<n;i++){d+=hav(line[i-1],line[i]);if(d>=next){out.push(line[i]);next+=step}}
+  return out;
 }
 function loopPts(s,r,h,dir,jit){
   const c=dest(s,r,h), base=h+180, n=jit.length, pts=[s];
@@ -297,17 +355,28 @@ function loopPts(s,r,h,dir,jit){
   pts.push(s);
   return pts;
 }
-async function makeLoop(target){
+// Score: off-target distance counts, walking the same stretch twice counts more.
+const score=(res,target)=>Math.abs(res.km-target)/target+res.overlap*1.5;
+async function tuneShape(target,shape){
   const s=[start.lat,start.lon];
   const h=Math.random()*360, dir=Math.random()<.5?1:-1, n=target<4?3:4;
   const jit=Array.from({length:n},()=>[(Math.random()-.5)*30,1+(Math.random()-.5)*.3]);
   let r=target/(2*Math.PI*1.3), best=null;
-  for(let i=0;i<5;i++){
-    msg(i?'Afstand bijstellen… ('+(i+1)+')':'Route zoeken…');
+  for(let i=0;i<4;i++){
+    msg('Rondje zoeken… (vorm '+shape+(i?', afstand bijstellen':'')+')');
     const res=await routeVia(loopPts(s,r,h,dir,jit));
-    if(!best||Math.abs(res.km-target)<Math.abs(best.km-target))best=res;
+    if(!best||score(res,target)<score(best,target))best=res;
     if(Math.abs(res.km-target)/target<.05)break;
     r*=Math.max(.5,Math.min(1.8,target/res.km));
+  }
+  return best;
+}
+async function makeLoop(target){
+  let best=null;
+  for(let shape=1;shape<=3;shape++){
+    const res=await tuneShape(target,shape);
+    if(!best||score(res,target)<score(best,target))best=res;
+    if(best.overlap<.08&&Math.abs(best.km-target)/target<.08)break;
   }
   return best;
 }
@@ -322,7 +391,9 @@ async function generate(){
     routes.push(rt);if(routes.length>8)routes.shift();
     show(routes.length-1,true);
     const off=Math.abs(rt.km-target)/target;
-    msg(fellBack&&!rt.nature?'De natuurpaden-router reageerde niet; dit is een gewone looproute.':off>.1?'Dichterbij '+fmtKm(target)+' km lukte hier niet; probeer "Andere route".':'');
+    msg(fellBack&&!rt.nature?'De natuurpaden-router reageerde niet; dit is een gewone looproute.'
+      :rt.overlap>.15?'Een rondje zonder dubbele stukken lukte hier niet helemaal; probeer "Andere route".'
+      :off>.1?'Dichterbij '+fmtKm(target)+' km lukte hier niet; probeer "Andere route".':'');
   }catch(e){msg('Geen route kunnen maken: '+e.message+'. Probeer het nog eens of kies een ander startpunt.',true)}
   finally{busy=false;$('go').disabled=false;$('again').disabled=false}
 }
@@ -347,9 +418,10 @@ function show(i,fit){
   $('rKm').textContent=fmtKm(rt.km)+' km';
   $('rTime').textContent=fmtTime(rt.km/+$('pace').value);
   $('rUp').textContent=rt.up!=null?Math.round(rt.up)+' m':'–';
-  $('rType').textContent=rt.nature?'Route met voorkeur voor natuurpaden':'Gewone looproute (straten en paden)';
+  const dbl=Math.round(rt.overlap*100);
+  $('rType').textContent=(rt.nature?'Rondje met voorkeur voor natuurpaden':'Rondje over straten en paden')+(dbl>=5?' · '+dbl+'% loop je twee keer':' · geen dubbele stukken');
   const ll=p=>p[0].toFixed(6)+','+p[1].toFixed(6), s=[rt.start.lat,rt.start.lon];
-  $('gmaps').href='https://www.google.com/maps/dir/?api=1&travelmode=walking&origin='+ll(s)+'&destination='+ll(s)+'&waypoints='+rt.via.map(ll).join('%7C');
+  $('gmaps').href='https://www.google.com/maps/dir/?api=1&travelmode=walking&origin='+ll(s)+'&destination='+ll(s)+'&waypoints='+viaPoints(rt.line).map(ll).join('%7C');
   $('hist').innerHTML=routes.map((r,k)=>'<button type="button" data-k="'+k+'" class="'+(k===i?'on':'')+'">Route '+(k+1)+' · '+fmtKm(r.km)+' km</button>').join('');
 }
 $('hist').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(+b.dataset.k,true)});
@@ -359,7 +431,7 @@ function gpxText(rt,name){
   const src=rt.line, step=Math.max(1,Math.ceil(src.length/500));
   const pts=src.filter((p,k)=>k%step===0); if(pts[pts.length-1]!==src[src.length-1])pts.push(src[src.length-1]);
   return '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Wandelkaart Routeplanner" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>'+esc(name)+'</name></metadata>\n<trk><name>'+esc(name)+'</name><type>walking</type><trkseg>\n'+
-    pts.map(p=>'<trkpt lat="'+p[0].toFixed(6)+'" lon="'+p[1].toFixed(6)+'"></trkpt>').join('\n')+'\n</trkseg></trk>\n</gpx>\n';
+    pts.map(p=>'<trkpt lat="'+p[0].toFixed(6)+'" lon="'+p[1].toFixed(6)+'">'+(p[2]!=null?'<ele>'+(+p[2]).toFixed(1)+'</ele>':'')+'</trkpt>').join('\n')+'\n</trkseg></trk>\n</gpx>\n';
 }
 $('gpx').addEventListener('click',()=>{
   const rt=routes[cur];if(!rt)return;
