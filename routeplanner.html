@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routeplanner — Wandelkaart</title>
+<meta name="description" content="Genereer een rondwandeling vanaf elk startpunt, op de afstand die je wilt, en download hem als GPX.">
+<meta name="theme-color" content="#0B0D0F">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{
+  --bg:#0B0D0F;--bg-elevated:#131619;--surface:rgba(255,255,255,0.035);--surface-hover:rgba(255,255,255,0.06);
+  --border:rgba(255,255,255,0.08);--border-strong:rgba(255,255,255,0.14);
+  --text:#F2F3F1;--text-soft:#9AA0A6;--text-faint:#6B7176;
+  --accent:#FFC736;--accent-soft:rgba(255,199,54,0.14);--green:#3ddc59;
+  --display:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;--body:"Inter",ui-sans-serif,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+  --radius:14px;--radius-sm:8px;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 var(--body);overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.app{display:grid;grid-template-rows:auto 52vh auto;min-height:100%}
+.top{display:flex;align-items:center;gap:14px;padding:12px 18px;border-bottom:1px solid var(--border);background:var(--bg)}
+.top a{color:var(--text-soft);text-decoration:none;font-size:14px;display:flex;align-items:center;min-height:44px}
+.top a:hover{color:var(--accent)}
+.top h1{margin:0;font:700 22px/1.05 var(--display);letter-spacing:-0.02em}
+.top h1 span{color:var(--accent)}
+#map{background:#0d1013}
+aside{background:var(--bg-elevated);padding:18px 18px 40px;border-top:1px solid var(--border)}
+@media(min-width:900px){
+  .app{grid-template-columns:400px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:100%}
+  .top{grid-column:1/-1}
+  aside{grid-row:2;grid-column:1;overflow-y:auto;border-top:0;border-right:1px solid var(--border)}
+  #map{grid-row:2;grid-column:2}
+}
+
+label.h{display:block;font-weight:500;font-size:14px;margin:20px 0 6px;color:var(--text-soft)}
+label.h:first-child{margin-top:0}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>input{flex:1 1 180px}
+input[type=text],select{height:46px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--bg);padding:0 12px;font-size:16px}
+.btn{height:46px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface);padding:0 14px;font-weight:500;cursor:pointer}
+.btn:hover{background:var(--surface-hover);border-color:var(--accent)}
+#sugg{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--border-strong);border-radius:var(--radius-sm);overflow:hidden;background:var(--bg)}
+#sugg:empty{display:none}
+#sugg li button{display:block;width:100%;text-align:start;border:0;background:none;padding:10px 12px;min-height:44px;cursor:pointer;font-size:15px}
+#sugg li+li{border-top:1px solid var(--border)}
+#sugg li button:hover{background:var(--surface-hover)}
+#startName{font-size:14px;color:var(--text-soft);margin-top:6px}
+.km{display:flex;align-items:baseline;gap:8px}
+.km b{font:700 44px/1 var(--display);letter-spacing:-0.03em}
+.km span{color:var(--text-soft)}
+input[type=range]{width:100%;accent-color:var(--accent);height:36px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips button{min-height:40px;min-width:54px;border:1px solid var(--border-strong);border-radius:999px;background:var(--surface);font:500 14px var(--mono);cursor:pointer}
+.chips button.on{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+.sw{display:flex;gap:12px;align-items:flex-start;margin-top:20px;cursor:pointer}
+.sw input{position:absolute;opacity:0;width:1px;height:1px}
+.sw .tr{flex:none;width:48px;height:28px;border-radius:99px;background:var(--border-strong);position:relative;transition:background .2s;margin-top:2px}
+.sw .tr::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .2s}
+.sw input:checked+.tr{background:var(--green)}
+.sw input:checked+.tr::after{transform:translateX(20px)}
+.sw input:focus-visible+.tr{outline:2px solid var(--accent);outline-offset:2px}
+.sw small{display:block;color:var(--text-soft);font-size:14px}
+.go{width:100%;margin-top:22px;height:54px;border:0;border-radius:var(--radius);background:var(--accent);color:#0B0D0F;font:700 18px var(--display);cursor:pointer}
+.go:disabled{opacity:.55;cursor:wait}
+#msg{margin-top:12px;font-size:15px;min-height:1.5em;color:var(--text-soft)}
+#msg.err{color:#ff7a59}
+
+#res{margin-top:20px}
+#res[hidden]{display:none}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--border);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.stats div{background:var(--bg);padding:12px 14px}
+.stats span{display:block;font-size:13px;color:var(--text-soft)}
+.stats b{font:500 22px/1.2 var(--mono);color:var(--accent)}
+#rType{font-size:13px;color:var(--text-faint);margin-top:8px}
+.acts{display:grid;gap:8px;margin-top:12px}
+.acts .btn{width:100%}
+.acts .dl{background:var(--accent);color:#0B0D0F;border-color:var(--accent);font-weight:600}
+.acts .dl:hover{background:#ffd666}
+.acts a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none}
+#hist{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+#hist button{min-height:40px;border:1px solid var(--border-strong);border-radius:999px;background:var(--surface);padding:0 12px;font:13px var(--mono);cursor:pointer}
+#hist button.on{border-color:var(--accent);color:var(--accent)}
+details{margin-top:22px;border-top:1px solid var(--border);padding-top:12px}
+summary{cursor:pointer;font-weight:500;min-height:32px}
+details ol{padding-left:20px;margin:8px 0 0;font-size:15px}
+details a,.note a{color:var(--accent)}
+details p{font-size:14px;color:var(--text-soft)}
+.note{font-size:13px;color:var(--text-faint);margin-top:18px}
+.leaflet-container{font-family:var(--body)}
+.leaflet-control-layers{background:#131619!important;color:var(--text)!important;border:1px solid var(--border-strong)!important}
+.route-glow{filter:drop-shadow(0 0 2px rgba(255,199,54,.9)) drop-shadow(0 0 6px rgba(255,199,54,.45))}
+.kmm{background:#0B0D0F;color:#FFC736;font:500 10px var(--mono);border:1.5px solid #FFC736;border-radius:99px;width:22px;height:22px;display:grid;place-items:center}
+</style>
+</head>
+<body>
+<div class="app">
+<div class="top"><a href="./">← Wandelkaart</a><h1>Route<span>planner</span></h1></div>
+<div id="map" role="application" aria-label="Kaart met gegenereerde route"></div>
+<aside>
+<form id="f" autocomplete="off">
+<label class="h" for="q">Startpunt</label>
+<div class="row"><input type="text" id="q" placeholder="Adres, plaats of plek"><button class="btn" type="button" id="search">Zoek</button><button class="btn" type="button" id="gps">Mijn locatie</button></div>
+<ul id="sugg"></ul>
+<div id="startName">Of tik op de kaart om een startpunt te kiezen.</div>
+
+<label class="h" for="km">Afstand</label>
+<div class="km"><b id="kmOut">5</b><span>km</span></div>
+<input type="range" id="km" min="1" max="30" step="0.5" value="5">
+<div class="chips" id="presets"></div>
+
+<label class="h" for="pace">Wandeltempo</label>
+<select id="pace"><option value="4">Rustig – 4 km/u</option><option value="5" selected>Normaal – 5 km/u</option><option value="6">Stevig – 6 km/u</option></select>
+
+<label class="sw" for="nature"><input type="checkbox" id="nature" checked><span class="tr"></span><span><b>Voorkeur voor natuurpaden</b><small>Bos-, veld- en onverharde paden; drukke wegen zoveel mogelijk vermijden</small></span></label>
+
+<button class="go" type="submit" id="go">Maak een rondje</button>
+<div id="msg" role="status" aria-live="polite"></div>
+</form>
+
+<section id="res" hidden>
+<div class="stats"><div><span>Afstand</span><b id="rKm">–</b></div><div><span>Looptijd</span><b id="rTime">–</b></div><div><span>Klimmen</span><b id="rUp">–</b></div></div>
+<div id="rType"></div>
+<div class="acts">
+<button class="btn" type="button" id="again">Andere route, zelfde afstand</button>
+<button class="btn dl" type="button" id="gpx">GPX downloaden voor Polar Flow</button>
+<a class="btn" id="gmaps" href="#" target="_blank" rel="noopener">Open in Google Maps</a>
+</div>
+<div id="hist"></div>
+</section>
+
+<details>
+<summary>Route naar je Polar-horloge sturen</summary>
+<ol>
+<li>Download de route hierboven als GPX.</li>
+<li>Ga op een computer naar <a href="https://flow.polar.com" target="_blank" rel="noopener">flow.polar.com</a> en open <b>Favorieten</b> (rechtsboven).</li>
+<li>Kies <b>Route importeren</b> en sleep het GPX-bestand erin.</li>
+<li>Geef de route een naam, klik <b>Importeren</b> en zet hem in de synclijst van je horloge.</li>
+<li>Synchroniseer je horloge en start een wandeling met routebegeleiding.</li>
+</ol>
+<p>Het bestand is al teruggebracht tot maximaal 500 punten, zodat ook oudere Polar-horloges hem aankunnen.</p>
+</details>
+<p class="note">Kaart: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bijdragers, © CARTO · routering BRouter en FOSSGIS · zoeken Nominatim.</p>
+</aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const ROUTER='https://routing.openstreetmap.de/routed-foot/route/v1/driving/';
+const BROUTER='https://brouter.de/brouter';
+const GEO='https://nominatim.openstreetmap.org/';
+const ACC='#FFC736';
+const store={get(k,d){try{const v=localStorage.getItem('rp_'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('rp_'+k,JSON.stringify(v))}catch(e){}}};
+
+let start=store.get('start',null), routes=[], cur=-1, busy=false, fellBack=false;
+
+/* ---- map: same dark look as the Wandelkaart, with a detailed paths layer to switch to ---- */
+const map=L.map('map').setView([52.15,5.4],7);
+const dark=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,attribution:'© OpenStreetMap © CARTO'});
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'});
+(store.get('layer','dark')==='osm'?osm:dark).addTo(map);
+L.control.layers({'Donker':dark,'Paden (gedetailleerd)':osm},null,{position:'topright'}).addTo(map);
+map.on('baselayerchange',e=>store.set('layer',e.layer===osm?'osm':'dark'));
+const layer=L.layerGroup().addTo(map);
+let startMk=null;
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const msg=(t,err)=>{$('msg').textContent=t||'';$('msg').className=err?'err':''};
+const fmtKm=k=>k.toFixed(1).replace('.',',');
+const fmtTime=h=>{const m=Math.round(h*60);return m<60?m+' min':Math.floor(m/60)+'u'+String(m%60).padStart(2,'0')};
+
+/* ---- geo helpers ---- */
+const rad=d=>d*Math.PI/180, deg=r=>r*180/Math.PI;
+function dest([lat,lon],km,brg){
+  const d=km/6371,b=rad(brg),p1=rad(lat),l1=rad(lon);
+  const p2=Math.asin(Math.sin(p1)*Math.cos(d)+Math.cos(p1)*Math.sin(d)*Math.cos(b));
+  const l2=l1+Math.atan2(Math.sin(b)*Math.sin(d)*Math.cos(p1),Math.cos(d)-Math.sin(p1)*Math.sin(p2));
+  return [deg(p2),deg(l2)];
+}
+function hav(a,b){
+  const dp=rad(b[0]-a[0]),dl=rad(b[1]-a[1]);
+  const x=Math.sin(dp/2)**2+Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(dl/2)**2;
+  return 12742*Math.asin(Math.sqrt(x));
+}
+
+/* ---- start point ---- */
+function setStart(lat,lon,name,fly){
+  start={lat,lon,name:name||'Gekozen punt op de kaart'};
+  store.set('start',start);
+  $('startName').textContent='Start: '+start.name;
+  if(startMk)map.removeLayer(startMk);
+  startMk=L.circleMarker([lat,lon],{radius:8,color:'#0B0D0F',weight:3,fillColor:'#3ddc59',fillOpacity:1}).addTo(map);
+  if(fly)map.setView([lat,lon],14);
+}
+async function getJSON(url,ms=20000){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
+  try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}
+  finally{clearTimeout(t)}
+}
+async function reverse(lat,lon){
+  try{
+    const j=await getJSON(GEO+'reverse?format=jsonv2&zoom=17&accept-language=nl&lat='+lat+'&lon='+lon,10000);
+    const a=j.address||{};
+    return [a.road,a.village||a.town||a.city].filter(Boolean).join(', ')||j.display_name;
+  }catch(e){return null}
+}
+async function search(){
+  const q=$('q').value.trim(); if(!q)return;
+  msg('Zoeken…');
+  try{
+    const res=await getJSON(GEO+'search?format=jsonv2&limit=5&accept-language=nl&q='+encodeURIComponent(q));
+    msg(res.length?'':'Niets gevonden. Probeer een plaatsnaam erbij.',!res.length);
+    $('sugg').innerHTML=res.map((r,i)=>'<li><button type="button" data-i="'+i+'">'+esc(r.display_name)+'</button></li>').join('');
+    $('sugg').onclick=e=>{const b=e.target.closest('button');if(!b)return;const r=res[+b.dataset.i];
+      setStart(+r.lat,+r.lon,r.display_name.split(',').slice(0,3).join(','),true);$('sugg').innerHTML='';$('q').value=''};
+  }catch(e){msg('Zoeken lukt niet: '+e.message,true)}
+}
+$('search').addEventListener('click',search);
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();search()}});
+$('gps').addEventListener('click',()=>{
+  if(!navigator.geolocation){msg('Locatie wordt niet ondersteund in deze browser.',true);return}
+  msg('Locatie bepalen…');
+  navigator.geolocation.getCurrentPosition(async p=>{
+    const {latitude:la,longitude:lo}=p.coords;
+    setStart(la,lo,'Mijn locatie',true);msg('');
+    const n=await reverse(la,lo); if(n)setStart(la,lo,'Mijn locatie – '+n,false);
+  },e=>msg('Locatie niet beschikbaar ('+e.message+'). Zoek een adres of tik op de kaart.',true),{enableHighAccuracy:true,timeout:15000});
+});
+map.on('click',async e=>{
+  const {lat,lng}=e.latlng; setStart(lat,lng,null,false);
+  const n=await reverse(lat,lng); if(n&&start&&start.lat===lat)setStart(lat,lng,n,false);
+});
+
+/* ---- controls ---- */
+const PRE=[3,5,8,10,15,20];
+$('presets').innerHTML=PRE.map(k=>'<button type="button" data-k="'+k+'">'+k+' km</button>').join('');
+function setKm(v){$('km').value=v;$('kmOut').textContent=String(+$('km').value).replace('.',',');
+  for(const b of $('presets').children)b.classList.toggle('on',+b.dataset.k===+$('km').value);store.set('km',+$('km').value)}
+$('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setKm(+b.dataset.k)});
+$('km').addEventListener('input',()=>setKm($('km').value));
+$('pace').addEventListener('change',()=>{store.set('pace',$('pace').value);if(cur>=0)show(cur)});
+
+/* ---- routing ---- */
+async function routeNature(pts){
+  const url=BROUTER+'?lonlats='+pts.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join('|')+'&profile=hiking-mountain&alternativeidx=0&format=geojson';
+  const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),30000);
+  try{
+    const r=await fetch(url,{signal:ctl.signal});
+    const txt=await r.text();
+    if(!r.ok)throw new Error(txt.slice(0,120)||'HTTP '+r.status);
+    const f=JSON.parse(txt).features[0], p=f.properties||{};
+    return {km:(+p['track-length'])/1000,up:+p['filtered ascend']||0,line:f.geometry.coordinates.map(c=>[c[1],c[0]]),via:pts.slice(1,-1),nature:true};
+  }finally{clearTimeout(t)}
+}
+async function routeOsrm(pts){
+  const url=ROUTER+pts.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';')+'?overview=full&geometries=geojson&steps=false';
+  const j=await getJSON(url,25000);
+  if(j.code!=='Ok'||!j.routes||!j.routes.length)throw new Error(j.message||'geen route gevonden');
+  const r=j.routes[0];
+  return {km:r.distance/1000,line:r.geometry.coordinates.map(c=>[c[1],c[0]]),via:j.waypoints.slice(1,-1).map(w=>[w.location[1],w.location[0]])};
+}
+async function routeVia(pts){
+  if($('nature').checked){
+    try{return await routeNature(pts)}
+    catch(e){console.warn('BRouter faalde, terugval op standaardroute',e);fellBack=true}
+  }
+  return routeOsrm(pts);
+}
+function loopPts(s,r,h,dir,jit){
+  const c=dest(s,r,h), base=h+180, n=jit.length, pts=[s];
+  for(let k=1;k<=n;k++){const [dj,rj]=jit[k-1];pts.push(dest(c,r*rj,base+dir*(k*360/(n+1))+dj))}
+  pts.push(s);
+  return pts;
+}
+async function makeLoop(target){
+  const s=[start.lat,start.lon];
+  const h=Math.random()*360, dir=Math.random()<.5?1:-1, n=target<4?3:4;
+  const jit=Array.from({length:n},()=>[(Math.random()-.5)*30,1+(Math.random()-.5)*.3]);
+  let r=target/(2*Math.PI*1.3), best=null;
+  for(let i=0;i<5;i++){
+    msg(i?'Afstand bijstellen… ('+(i+1)+')':'Route zoeken…');
+    const res=await routeVia(loopPts(s,r,h,dir,jit));
+    if(!best||Math.abs(res.km-target)<Math.abs(best.km-target))best=res;
+    if(Math.abs(res.km-target)/target<.05)break;
+    r*=Math.max(.5,Math.min(1.8,target/res.km));
+  }
+  return best;
+}
+async function generate(){
+  if(busy)return;
+  if(!start){msg('Kies eerst een startpunt.',true);$('q').focus();return}
+  busy=true;fellBack=false;$('go').disabled=true;$('again').disabled=true;
+  const target=+$('km').value;
+  try{
+    const rt=await makeLoop(target);
+    rt.target=target;rt.start={...start};
+    routes.push(rt);if(routes.length>8)routes.shift();
+    show(routes.length-1,true);
+    const off=Math.abs(rt.km-target)/target;
+    msg(fellBack&&!rt.nature?'De natuurpaden-router reageerde niet; dit is een gewone looproute.':off>.1?'Dichterbij '+fmtKm(target)+' km lukte hier niet; probeer "Andere route".':'');
+  }catch(e){msg('Geen route kunnen maken: '+e.message+'. Probeer het nog eens of kies een ander startpunt.',true)}
+  finally{busy=false;$('go').disabled=false;$('again').disabled=false}
+}
+$('f').addEventListener('submit',e=>{e.preventDefault();generate()});
+$('again').addEventListener('click',generate);
+
+/* ---- display ---- */
+function show(i,fit){
+  cur=i;const rt=routes[i];
+  layer.clearLayers();
+  const pl=L.polyline(rt.line,{color:ACC,weight:4,opacity:.95,className:'route-glow'}).addTo(layer);
+  let d=0,next=1;
+  for(let k=1;k<rt.line.length;k++){
+    d+=hav(rt.line[k-1],rt.line[k]);
+    if(d>=next&&next<rt.km-.3){
+      L.marker(rt.line[k],{icon:L.divIcon({className:'',html:'<div class="kmm">'+next+'</div>',iconSize:[22,22],iconAnchor:[11,11]}),interactive:false}).addTo(layer);
+      next++;
+    }
+  }
+  if(fit)map.fitBounds(pl.getBounds(),{padding:[30,30]});
+  $('res').hidden=false;
+  $('rKm').textContent=fmtKm(rt.km)+' km';
+  $('rTime').textContent=fmtTime(rt.km/+$('pace').value);
+  $('rUp').textContent=rt.up!=null?Math.round(rt.up)+' m':'–';
+  $('rType').textContent=rt.nature?'Route met voorkeur voor natuurpaden':'Gewone looproute (straten en paden)';
+  const ll=p=>p[0].toFixed(6)+','+p[1].toFixed(6), s=[rt.start.lat,rt.start.lon];
+  $('gmaps').href='https://www.google.com/maps/dir/?api=1&travelmode=walking&origin='+ll(s)+'&destination='+ll(s)+'&waypoints='+rt.via.map(ll).join('%7C');
+  $('hist').innerHTML=routes.map((r,k)=>'<button type="button" data-k="'+k+'" class="'+(k===i?'on':'')+'">Route '+(k+1)+' · '+fmtKm(r.km)+' km</button>').join('');
+}
+$('hist').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(+b.dataset.k,true)});
+
+/* ---- GPX for Polar Flow ---- */
+function gpxText(rt,name){
+  const src=rt.line, step=Math.max(1,Math.ceil(src.length/500));
+  const pts=src.filter((p,k)=>k%step===0); if(pts[pts.length-1]!==src[src.length-1])pts.push(src[src.length-1]);
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Wandelkaart Routeplanner" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>'+esc(name)+'</name></metadata>\n<trk><name>'+esc(name)+'</name><type>walking</type><trkseg>\n'+
+    pts.map(p=>'<trkpt lat="'+p[0].toFixed(6)+'" lon="'+p[1].toFixed(6)+'"></trkpt>').join('\n')+'\n</trkseg></trk>\n</gpx>\n';
+}
+$('gpx').addEventListener('click',()=>{
+  const rt=routes[cur];if(!rt)return;
+  const place=(rt.start.name||'').replace(/^Mijn locatie – /,'').split(',')[0].trim();
+  const name='Wandeling '+fmtKm(rt.km)+' km'+(place&&!/^Gekozen|^Mijn/.test(place)?' '+place:'');
+  const blob=new Blob([gpxText(rt,name)],{type:'application/gpx+xml'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download=name.replace(/[^\p{L}\p{N} ._-]/gu,'').replace(/\s+/g,'_')+'.gpx';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  msg('GPX gedownload. Importeer hem in Polar Flow (zie stappen hieronder).');
+});
+
+/* ---- restore ---- */
+setKm(store.get('km',5));
+$('pace').value=store.get('pace','5');
+$('nature').checked=store.get('nature',true);
+$('nature').addEventListener('change',()=>store.set('nature',$('nature').checked));
+if(start)setStart(start.lat,start.lon,start.name,true);
+}
+</script>
+</body>
+</html>

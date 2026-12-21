@@ -111,6 +111,21 @@ Werkt de knop een keer niet (bijv. Worker tijdelijk onbereikbaar), dan staat
 er een link onder de knop die je rechtstreeks naar de "Run workflow"-pagina
 op GitHub brengt, als terugval-optie.
 
+## Routeplanner
+
+`routeplanner.html` (link "Plan een nieuwe wandeling" op de hoofdpagina) maakt
+een rondwandeling vanaf een startpunt naar keuze (adres, je GPS-locatie of een
+tik op de kaart) met de afstand die je wilt.
+
+- Met **Voorkeur voor natuurpaden** aan rekent hij via [BRouter](https://brouter.de)
+  (profiel `hiking-mountain`): bos-, veld- en onverharde paden, en ook de
+  hoogtemeters. Uit, of als BRouter niet reageert: een gewone looproute via de
+  FOSSGIS-OSRM-server van OpenStreetMap.
+- **GPX downloaden** geeft een bestand van max. 500 punten dat je in Polar Flow
+  importeert (Favorieten → Route importeren) en naar je horloge synct.
+- Alles draait in de browser met gratis diensten zonder API-sleutel; er hoeft
+  niets aan de GitHub Action te veranderen.
+
 ## Alleen wandelingen
 
 Het script filtert Strava-activiteiten op `sport_type` **Hike** en **Walk**.
