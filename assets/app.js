@@ -326,12 +326,59 @@ function computeDayTotals(features) {
 
 function initMap() {
   const map = L.map("map", { scrollWheelZoom: true, worldCopyJump: true }).setView([20, 10], 2);
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-    maxZoom: 19,
-    crossOrigin: true,
-  }).addTo(map);
+  darkOsmLayer().addTo(map);
   return map;
+}
+
+// Donkere kaart zonder API-sleutel: gewone OpenStreetMap-tegels die per tegel
+// op een canvas donker worden gemaakt (omkeren + kleurtint terugdraaien).
+// Dat gebeurt in de pixels zelf en niet met een CSS-filter, zodat "Deel kaart"
+// (html2canvas) de kaart ook donker vastlegt.
+// (CARTO's dark_all vraagt sinds kort om een API-sleutel.)
+function darkOsmLayer() {
+  // hue-rotate(180deg)-matrix uit de CSS-filterspecificatie
+  const M = [-0.574, 1.430, 0.144, 0.426, 0.430, 0.144, 0.426, 1.430, -0.856];
+  const SAT = 0.6, CON = 0.85, BRI = 0.9;
+  function darken(px) {
+    for (let i = 0; i < px.length; i += 4) {
+      const r0 = 255 - px[i], g0 = 255 - px[i + 1], b0 = 255 - px[i + 2];
+      let r = M[0] * r0 + M[1] * g0 + M[2] * b0;
+      let g = M[3] * r0 + M[4] * g0 + M[5] * b0;
+      let b = M[6] * r0 + M[7] * g0 + M[8] * b0;
+      const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      r = ((y + (r - y) * SAT - 128) * CON + 128) * BRI;
+      g = ((y + (g - y) * SAT - 128) * CON + 128) * BRI;
+      b = ((y + (b - y) * SAT - 128) * CON + 128) * BRI;
+      px[i] = r; px[i + 1] = g; px[i + 2] = b; // Uint8ClampedArray rondt en begrenst zelf
+    }
+  }
+  const DarkLayer = L.GridLayer.extend({
+    createTile(coords, done) {
+      const size = this.getTileSize();
+      const tile = document.createElement("canvas");
+      tile.width = size.x;
+      tile.height = size.y;
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const ctx = tile.getContext("2d");
+        ctx.drawImage(img, 0, 0, size.x, size.y);
+        try {
+          const data = ctx.getImageData(0, 0, size.x, size.y);
+          darken(data.data);
+          ctx.putImageData(data, 0, 0);
+        } catch (e) { /* geen CORS: toon de tegel dan licht */ }
+        done(null, tile);
+      };
+      img.onerror = (e) => done(e, tile);
+      img.src = `https://tile.openstreetmap.org/${coords.z}/${coords.x}/${coords.y}.png`;
+      return tile;
+    },
+  });
+  return new DarkLayer({
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers',
+  });
 }
 
 // Retourneert een stijl-functie die de kleur van elke wandeling opzoekt in
